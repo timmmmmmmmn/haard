@@ -158,6 +158,7 @@ class HaardService : Service() {
         val pcm = ShortArray(Wekwoord.BLOK)
         val bytes = ByteBuffer.allocate(Wekwoord.BLOK * 2).order(ByteOrder.LITTLE_ENDIAN)
         var rustTot = 0L
+        val voorloop = ArrayDeque<ByteArray>()
         var reeks = 0
         var piek = 0f
         var piekTijd = 0L
@@ -176,16 +177,19 @@ class HaardService : Service() {
                 }
                 val a = assistent ?: break
                 achtergrond(pcm)
-                if (a.fase == Assistent.Fase.LUISTEREN && !test) {
-                    bytes.clear()
-                    bytes.asShortBuffer().put(pcm)
-                    a.geluid(bytes.array().copyOf())
-                }
+                bytes.clear()
+                bytes.asShortBuffer().put(pcm)
+                val blok = bytes.array().copyOf()
+                if (a.fase == Assistent.Fase.LUISTEREN && !test) a.geluid(blok)
+                voorloop.addLast(blok)
+                while (voorloop.size > VOORLOOP) voorloop.removeFirst()
                 if (ww == null) continue
                 val kans = runCatching { ww.verwerk(pcm) }.getOrDefault(0f)
                 val nu = SystemClock.elapsedRealtime()
                 // De hoogste waarde van de laatste seconde gaat naar de instellingen, om de gevoeligheid te testen
                 if (kans > piek || nu - piekTijd > 1000) {
+                    // Bijna het wekwoord (maar niet genoeg): in het logboek, om de gevoeligheid te kunnen bijstellen
+                    if (nu - piekTijd > 1000 && piek >= 0.2f && piek < Instellingen.drempel) android.util.Log.i("Haard", "Wekwoord bijna: ${"%.2f".format(piek)}")
                     piek = kans
                     piekTijd = nu
                     if (meten) Bus.stuur("meter", JSONObject().put("kans", kans.toDouble()))
@@ -200,7 +204,8 @@ class HaardService : Service() {
                     reeks = 0
                     rustTot = nu + 2000
                     ww.leeg()
-                    a.start()
+                    android.util.Log.i("Haard", "Wekwoord: ${"%.2f".format(kans)}")
+                    a.start(voorloop.toList())
                 }
             }
         } finally {
@@ -223,6 +228,7 @@ class HaardService : Service() {
 
     companion object {
         private const val KANAAL = "luisteren"
+        private const val VOORLOOP = 4 // blokken van 80 ms geluid van vóór het wekwoord
         private const val HERLAAD = "nl.timvanbergen.haard.HERLAAD"
 
         @Volatile var assistent: Assistent? = null

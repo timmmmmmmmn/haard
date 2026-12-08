@@ -37,8 +37,14 @@ class Assistent(private val ctx: Context) {
     private var hardste = 0f // voor het logboek: hoe hard was het hardste stukje
     private var stilteBlokken = 0
 
-    /** Wekwoord gehoord of op de microfoon getikt. */
-    fun start() = h.post { begin() }
+    /**
+     * Wekwoord gehoord of op de microfoon getikt. [voorloop] = het geluid van vlak ervoor: wie "Hey Fire lamp uit"
+     * in één adem zegt, is al begonnen voordat het wekwoord herkend is.
+     */
+    fun start(voorloop: List<ByteArray> = emptyList()) = h.post {
+        begin()
+        if (fase == Fase.LUISTEREN) voorloop.forEach { stuurGeluid(it) }
+    }
 
     /** Weg met het commando (tik op het scherm). */
     fun stop() = h.post { klaar(null) }
@@ -68,7 +74,7 @@ class Assistent(private val ctx: Context) {
         status("luisteren")
         Verstaan.begin()
         // Niemand zegt iets: na 5 s stoppen. Een commando duurt nooit langer dan 8 s.
-        h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN && spraakBlokken < minSpraak()) eindeGeluid() }, 5_000)
+        h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN && !Verstaan.iets) eindeGeluid() }, 5_000)
         h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN) eindeGeluid() }, 8_000)
     }
 
@@ -94,7 +100,8 @@ class Assistent(private val ctx: Context) {
         else if (rms < maxOf(stilsteBlok * 2f, 35f)) stilteBlokken++
         else stilteBlokken = 0
         // Minstens ~0,25 s gepraat; is de zin al een compleet commando, dan na 0,16 s stilte klaar, anders na 0,32 s
-        if (spraakBlokken >= minSpraak() && (stilteBlokken >= 4 || (stilteBlokken >= 2 && Verstaan.compleet))) eindeGeluid()
+        // Pas stoppen als er een echt woord gehoord is: de stilte na "Hey Fire" (uit de voorloop) telt niet
+        if (spraakBlokken >= minSpraak() && ((stilteBlokken >= 4 && Verstaan.iets) || (stilteBlokken >= 2 && Verstaan.compleet))) eindeGeluid()
     }
 
     private fun eindeGeluid() {
@@ -104,7 +111,7 @@ class Assistent(private val ctx: Context) {
         status("denken", stap = "verstaan")
         val mijn = beurt
         val spraak = spraakBlokken >= minSpraak()
-        Verstaan.einde { commando -> h.post { if (mijn == beurt) naVerstaan(commando, spraak) } }
+        Verstaan.einde { commando, woord -> h.post { if (mijn == beurt) naVerstaan(commando, spraak && woord) } }
     }
 
     private fun naVerstaan(commando: String?, spraak: Boolean) {

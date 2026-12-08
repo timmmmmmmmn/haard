@@ -36,6 +36,10 @@ object Verstaan {
     @Volatile var compleet = false
         private set
 
+    /** Er is al een echt woord herkend (niet alleen ruis of het wekwoord zelf). */
+    @Volatile var iets = false
+        private set
+
     fun laad(map: File) = h.post {
         if (model != null) return@post
         runCatching {
@@ -79,7 +83,7 @@ object Verstaan {
     }
 
     /** Begin van een commando: schoon beginnen. */
-    fun begin() = h.post { vast?.reset(); piek = 400f; compleet = false }
+    fun begin() = h.post { vast?.reset(); piek = 400f; compleet = false; iets = false }
 
     fun geluid(pcm: ByteArray) = h.post {
         val v = vast ?: return@post
@@ -87,6 +91,7 @@ object Verstaan {
         v.acceptWaveForm(luid, luid.size)
         val deel = JSONObject(v.partialResult).optString("partial").replace("[unk]", "").trim()
         compleet = deel in gesproken && deel !in voorvoegsels
+        iets = deel.isNotEmpty()
     }
 
     // De microfoon van de Fire is zacht (spraak ~150-600): voor Vosk tot zes keer harder. Het hardste stukje tot nu
@@ -109,16 +114,18 @@ object Verstaan {
         return uit
     }
 
-    /** Klaar met praten: welk commando was het (of null)? [dan] komt op de verstaan-draad. */
-    fun einde(dan: (String?) -> Unit) = h.post {
+    /** Klaar met praten: welk commando was het (of null), en was er überhaupt een woord? [dan] komt op de verstaan-draad. */
+    fun einde(dan: (String?, Boolean) -> Unit) = h.post {
         compleet = false
+        var woord = false
         val c = vast?.finalResult?.let { r ->
             val o = JSONObject(r)
             val zeker = o.optJSONArray("result")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).optDouble("conf", 0.0) } }.orEmpty()
             android.util.Log.i("Haard", "Vosk vast: \"${o.optString("text")}\" ${zeker.map { (it * 100).toInt() }}")
+            woord = o.optString("text").replace("[unk]", "").isNotBlank()
             Zinnen.herken(o.optString("text"), zeker, gesproken)
         }
-        dan(c)
+        dan(c, woord)
         // Af en toe de namen in Home Assistant opnieuw ophalen (een nieuwe lamp of kamer komt zo vanzelf mee)
         if (System.currentTimeMillis() - zinnenTijd > 30 * 60_000) ververs()
     }
