@@ -62,13 +62,23 @@ object Kerstlampjes {
         werk.execute { houVerbonden() }
     }
 
-    /** Verbinden als dat nog niet zo is; lukt het niet (lampjes uit), dan over een halve minuut weer. */
+    /**
+     * Verbinden als dat nog niet zo is; lukt het niet (lampjes uit, of de iDeal LED-app houdt ze vast), dan over een
+     * halve minuut weer. Na het verbinden meteen de toestand uit Home Assistant sturen: zo gebeurt een opdracht die
+     * intussen niet aankwam alsnog.
+     */
     private fun houVerbonden() {
         opnieuw?.cancel(false)
         if (kanaal != null) return
         if (runCatching { verbind() }.onFailure { Log.w(TAG, "verbinden", it) }.getOrNull() == null) {
             sluit()
             opnieuw = werk.schedule({ houVerbonden() }, OPNIEUW, TimeUnit.MILLISECONDS)
+            return
+        }
+        Log.i(TAG, "verbonden, toestand: ${if (aan) "aan" else "uit"}")
+        if (!runCatching { stuur(pakketten()) }.getOrDefault(false)) {
+            sluit()
+            opnieuw = werk.schedule({ houVerbonden() }, 5_000, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -79,10 +89,7 @@ object Kerstlampjes {
             nieuweHelderheid?.let { putFloat("kerst_helderheid", it.coerceIn(0f, 1f)) }
             nieuweKleur?.let { putFloat("kerst_r", it[0]); putFloat("kerst_g", it[1]); putFloat("kerst_b", it[2]) }
         }.apply()
-        val pakketten = if (aan) listOf(
-            pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01),
-            kleurPakket()
-        ) else listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00))
+        val pakketten = pakketten()
         werk.execute {
             // Eén keer opnieuw proberen met een verse verbinding (de controller laat soms los)
             for (poging in 1..2) {
@@ -92,6 +99,11 @@ object Kerstlampjes {
             houVerbonden()
         }
     }
+
+    private fun pakketten() = if (aan) listOf(
+        pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01),
+        kleurPakket()
+    ) else listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00))
 
     private fun kleurPakket(): ByteArray {
         // De controller wil 5 bits per kleur (0..31): volle 8 bits kan, maar trekt te veel stroom
