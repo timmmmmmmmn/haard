@@ -91,9 +91,9 @@
     // Sterren bij een heldere nacht
     if (deel === 'nacht' && (groep === 'helder' || groep === 'half'))
       for (i = 0; i < 90; i++) sterren.push({ x: Math.random() * B, y: Math.random() * H * .8, r: willekeur(.4, 1.4), f: Math.random() * 6 });
-    // Neerslag gaat voor; met kerst valt er anders zachte sneeuw
+    // Neerslag gaat voor (met kerst geen nep-sneeuw: elk beeld is zwaar voor de Fire)
     if (groep === 'regen' || groep === 'onweer') maak(staat.weer === 'pouring' ? 150 : 90, 'regen');
-    else if (groep === 'sneeuw' || s === 'kerst') maak(groep === 'sneeuw' ? 70 : 40, 'sneeuw');
+    else if (groep === 'sneeuw') maak(70, 'sneeuw');
     kiesTempo();
   }
 
@@ -169,13 +169,13 @@
     cx.globalAlpha = 1; cx.globalCompositeOperation = 'source-over';
   }
 
-  // Zo weinig beelden als het kan (de Fire is traag): vuurwerk 25 per seconde, regen 15, sneeuw en kerst 10,
+  // Zo weinig beelden als het kan (de Fire is traag): vuurwerk 25 per seconde, regen 15, sneeuw 10, kerstlichtjes 4,
   // langzaam drijvende wolken en twinkelende sterren 8 per seconde, een stille lucht 1 per seconde.
   var vorige = 0, laatst = 0, loopt = false, tussen = 125;
   function kiesTempo() {
     var s = staat.feest;
     var regen = deeltjes.some(function (d) { return d.soort === 'regen'; });
-    tussen = s === 'vuurwerk' ? 40 : regen ? 66 : deeltjes.length || s === 'kerst' ? 100 : wolken.length ? 125 : sterren.length ? 250 : 1000;
+    tussen = s === 'vuurwerk' ? 40 : regen ? 66 : deeltjes.length ? 100 : s === 'kerst' ? 250 : wolken.length ? 125 : sterren.length ? 250 : 1000;
   }
   var keten = 0; // elke start krijgt een nummer: een oude lus stopt vanzelf
   function lus(mijn) {
