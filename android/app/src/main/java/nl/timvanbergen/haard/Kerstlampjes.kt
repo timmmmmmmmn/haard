@@ -44,6 +44,7 @@ object Kerstlampjes {
         0x8D.toByte(), 0x2A, 0x23, 0xF8.toByte())
     private const val OPNIEUW = 30_000L
     private const val VRIJ = 5 * 60_000L
+    const val MUZIEK = "🎵 Muziek"
 
     private lateinit var ctx: Context
     private val werk = Executors.newSingleThreadScheduledExecutor()
@@ -56,6 +57,8 @@ object Kerstlampjes {
 
     // Laatst gestuurde toestand (helderheid en kleur 0..1), bewaard over herstarts
     val aan get() = Instellingen.prefs.getBoolean("kerst_aan", false)
+    /** Muziekmodus: de microfoon in de controller, stijl 4 uit de app (alles uit, licht op bij geluid). */
+    val muziek get() = Instellingen.prefs.getBoolean("kerst_muziek", false)
     val helderheid get() = Instellingen.prefs.getFloat("kerst_helderheid", 1f)
     val kleur get() = floatArrayOf(
         Instellingen.prefs.getFloat("kerst_r", 1f), Instellingen.prefs.getFloat("kerst_g", 0.55f), Instellingen.prefs.getFloat("kerst_b", 0.15f))
@@ -81,7 +84,8 @@ object Kerstlampjes {
             return
         }
         Log.i(TAG, "verbonden, toestand: ${if (aan) "aan" else "uit"}")
-        if (!runCatching { stuur(pakketten(kleur = false)) }.getOrDefault(false)) {
+        val pakketten = when { !aan -> listOf(UIT); muziek -> listOf(AAN, MUZIEK_AAN); else -> listOf(AAN) }
+        if (!runCatching { stuur(pakketten) }.getOrDefault(false)) {
             sluit()
             opnieuw = werk.schedule({ houVerbonden() }, 5_000, TimeUnit.MILLISECONDS)
         }
@@ -95,14 +99,32 @@ object Kerstlampjes {
         houVerbonden()
     }
 
-    /** Opdracht uit Home Assistant; null = laten zoals het was. Het versturen gebeurt op de achtergrond. */
-    fun zet(nieuwAan: Boolean?, nieuweHelderheid: Float?, nieuweKleur: FloatArray?) {
+    /**
+     * Opdracht uit Home Assistant; null = laten zoals het was. [nieuwEffect] is [MUZIEK] of "None". Uitzetten of een
+     * kleur kiezen stopt de muziekmodus ook. Het versturen gebeurt op de achtergrond.
+     */
+    fun zet(nieuwAan: Boolean?, nieuweHelderheid: Float?, nieuweKleur: FloatArray?, nieuwEffect: String? = null) {
+        val kleur = nieuweHelderheid != null || nieuweKleur != null
+        val wasMuziek = muziek
+        val wilMuziek = nieuwAan != false && when {
+            nieuwEffect != null -> nieuwEffect == MUZIEK
+            kleur -> false
+            else -> wasMuziek
+        }
         Instellingen.prefs.edit().apply {
             nieuwAan?.let { putBoolean("kerst_aan", it) }
             nieuweHelderheid?.let { putFloat("kerst_helderheid", it.coerceIn(0f, 1f)) }
             nieuweKleur?.let { putFloat("kerst_r", it[0]); putFloat("kerst_g", it[1]); putFloat("kerst_b", it[2]) }
+            putBoolean("kerst_muziek", wilMuziek && aan)
         }.apply()
-        val pakketten = pakketten(kleur = nieuweHelderheid != null || nieuweKleur != null)
+        val pakketten = when {
+            !aan -> (if (wasMuziek) MUZIEK_UIT else emptyList()) + UIT
+            wilMuziek -> listOf(AAN, MUZIEK_AAN)
+            // Uit de muziekmodus: zo komt het patroon uit de app terug (zelf uitgeprobeerd)
+            wasMuziek -> MUZIEK_UIT + UIT + AAN + (if (kleur) listOf(kleurPakket()) else emptyList())
+            kleur -> listOf(AAN, kleurPakket())
+            else -> listOf(AAN)
+        }
         werk.execute {
             // Een opdracht uit Home Assistant gaat voor: dan niet langer vrijgeven
             vrijTot = 0L
@@ -115,11 +137,12 @@ object Kerstlampjes {
         }
     }
 
-    private fun pakketten(kleur: Boolean) = when {
-        !aan -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00))
-        kleur -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01), kleurPakket())
-        else -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01))
-    }
+    // "TURN", "MIC" en "RSTOPR" zoals de iDeal LED-app ze stuurt (github.com/HanagataGH/idealled, LightStripBleSendData)
+    private val AAN = pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01)
+    private val UIT = pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00)
+    // MIC 1, gevoeligheid 100 %, stijl 3 (de vierde in de lijst van de app)
+    private val MUZIEK_AAN = pakket(0x06, 0x4D, 0x49, 0x43, 0x01, 100, 3)
+    private val MUZIEK_UIT = listOf(pakket(0x04, 0x4D, 0x49, 0x43, 0x00), pakket(0x06, 0x52, 0x53, 0x54, 0x4F, 0x50, 0x52))
 
     private fun kleurPakket(): ByteArray {
         // De controller wil 5 bits per kleur (0..31): volle 8 bits kan, maar trekt te veel stroom
@@ -145,6 +168,8 @@ object Kerstlampjes {
             k.value = versleutel(p)
             if (!g.writeCharacteristic(k)) return false
             if (wacht("geschreven", 3_000) == null) return false
+            // Een reeks (uit de muziekmodus) heeft tijd nodig tussen de stappen
+            if (pakketten.size > 2) SystemClock.sleep(400)
         }
         return true
     }

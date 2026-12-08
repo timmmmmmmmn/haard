@@ -130,7 +130,8 @@ object Esphome {
                 stuur(o, 63, Pb().s(1, "haard_media").f(2, K_MEDIA).s(3, "").s(5, "mdi:speaker").b(8, true)
                     .m(9, mp3).m(9, omroep).bytes())
                 stuur(o, 17, Pb().s(1, "microfoon_uit").f(2, K_MIC).s(3, "Microfoon uit").s(5, "mdi:microphone-off").u(8, 1).bytes())
-                stuur(o, 15, Pb().s(1, "kerstlampjes").f(2, K_KERST).s(3, "Kerstlampjes").u(12, RGB).s(14, "mdi:pine-tree").bytes())
+                stuur(o, 15, Pb().s(1, "kerstlampjes").f(2, K_KERST).s(3, "Kerstlampjes").u(12, RGB).s(14, "mdi:pine-tree")
+                    .s(11, "None").s(11, Kerstlampjes.MUZIEK).bytes())
                 stuur(o, 61, Pb().s(1, "kerstlampjes_vrijgeven").f(2, K_KERST_VRIJ).s(3, "Kerstlampjes vrijgeven voor de app (5 min)")
                     .s(5, "mdi:bluetooth-off").bytes())
                 stuur(o, 19)
@@ -214,14 +215,15 @@ object Esphome {
     private fun meldKerst() {
         val k = Kerstlampjes.kleur
         stuur(uit, 24, Pb().f(1, K_KERST).b(2, Kerstlampjes.aan).fl(3, Kerstlampjes.helderheid).u(11, RGB).fl(10, 1f)
-            .fl(4, k[0]).fl(5, k[1]).fl(6, k[2]).bytes())
+            .fl(4, k[0]).fl(5, k[1]).fl(6, k[2]).s(9, if (Kerstlampjes.muziek) Kerstlampjes.MUZIEK else "None").bytes())
     }
 
     private fun kerstOpdracht(m: Map<Int, List<Any>>) {
         Kerstlampjes.zet(
             if (Pb.bool(m, 2)) Pb.bool(m, 3) else null,
             if (Pb.bool(m, 4)) Pb.float(m, 5) else null,
-            if (Pb.bool(m, 6)) floatArrayOf(Pb.float(m, 7), Pb.float(m, 8), Pb.float(m, 9)) else null)
+            if (Pb.bool(m, 6)) floatArrayOf(Pb.float(m, 7), Pb.float(m, 8), Pb.float(m, 9)) else null,
+            if (Pb.bool(m, 18)) Pb.str(m, 19) else null)
         meldKerst()
     }
 
