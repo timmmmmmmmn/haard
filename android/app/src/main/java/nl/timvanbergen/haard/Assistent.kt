@@ -94,10 +94,10 @@ class Assistent(private val ctx: Context) {
         val rms = Math.sqrt(som / n).toFloat()
         stilsteBlok = minOf(stilsteBlok, rms)
         hardste = maxOf(hardste, rms)
-        // Vooral ten opzichte van de stilte in de kamer: de microfoon van de Fire is zacht (zacht gezegd "lamp uit"
-        // haalt maar ~200, in een stille kamer is het ~5). Tegen spookcommando's waakt vooral Vosk (zeker van een commando).
-        if (rms > maxOf(stilsteBlok * 3f, 50f)) { spraakBlokken++; stilteBlokken = 0 }
-        else if (rms < maxOf(stilsteBlok * 2f, 35f)) stilteBlokken++
+        // Vooral ten opzichte van de stilte in de kamer: de microfoon van de Fire is zacht (Tim zacht ~70, een stille
+        // kamer ~5). Tegen spookcommando's waakt vooral Vosk (zeker van een bestaand commando).
+        if (rms > maxOf(stilsteBlok * 4f, 30f)) { spraakBlokken++; stilteBlokken = 0 }
+        else if (rms < maxOf(stilsteBlok * 2f, 20f)) stilteBlokken++
         else stilteBlokken = 0
         // Minstens ~0,25 s gepraat; is de zin al een compleet commando, dan na 0,16 s stilte klaar, anders na 0,32 s
         // Pas stoppen als er een echt woord gehoord is: de stilte na "Hey Fire" (uit de voorloop) telt niet

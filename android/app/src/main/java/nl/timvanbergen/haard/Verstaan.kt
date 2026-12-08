@@ -83,7 +83,7 @@ object Verstaan {
     }
 
     /** Begin van een commando: schoon beginnen. */
-    fun begin() = h.post { vast?.reset(); piek = 400f; compleet = false; iets = false }
+    fun begin() = h.post { vast?.reset(); piek = 100f; compleet = false; iets = false }
 
     fun geluid(pcm: ByteArray) = h.post {
         val v = vast ?: return@post
@@ -94,7 +94,7 @@ object Verstaan {
         iets = deel.isNotEmpty()
     }
 
-    // De microfoon van de Fire is zacht (spraak ~150-600): voor Vosk tot zes keer harder. Het hardste stukje tot nu
+    // De microfoon van de Fire is zacht (zacht praten ~70, normaal ~150-600): voor Vosk tot 25 keer harder. Het hardste stukje tot nu
     // toe bepaalt hoeveel, zodat luide spraak niet over de rand gaat (dan klinkt het vervormd en verstaat Vosk het niet).
     private var piek = 400f
 
@@ -103,7 +103,7 @@ object Verstaan {
         var som = 0.0
         for (i in 0 until n) { val x = ((pcm[2 * i + 1].toInt() shl 8) or (pcm[2 * i].toInt() and 0xff)).toShort().toDouble(); som += x * x }
         piek = maxOf(piek, Math.sqrt(som / n).toFloat())
-        val keer = (2500f / piek).coerceIn(1f, 6f)
+        val keer = (2500f / piek).coerceIn(1f, 25f)
         if (keer <= 1f) return pcm
         val uit = ByteArray(pcm.size)
         for (i in 0 until n) {
