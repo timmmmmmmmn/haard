@@ -68,7 +68,7 @@ class Assistent(private val ctx: Context) {
         status("luisteren")
         Verstaan.begin()
         // Niemand zegt iets: na 5 s stoppen. Een commando duurt nooit langer dan 8 s.
-        h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN && spraakBlokken < 4) eindeGeluid() }, 5_000)
+        h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN && spraakBlokken < minSpraak()) eindeGeluid() }, 5_000)
         h.postDelayed({ if (mijn == beurt && fase == Fase.LUISTEREN) eindeGeluid() }, 8_000)
     }
 
@@ -78,6 +78,9 @@ class Assistent(private val ctx: Context) {
         eigenEinde(pcm)
     }
 
+    /** Hoeveel blokken van 80 ms duidelijke spraak er minstens moeten zijn; 's nachts strenger. */
+    private fun minSpraak() = if (Stilte.nu) 4 else 3
+
     private fun eigenEinde(pcm: ByteArray) {
         var som = 0.0
         val n = pcm.size / 2
@@ -85,12 +88,13 @@ class Assistent(private val ctx: Context) {
         val rms = Math.sqrt(som / n).toFloat()
         stilsteBlok = minOf(stilsteBlok, rms)
         hardste = maxOf(hardste, rms)
-        // Vooral ten opzichte van de stilte in de kamer: de microfoon van de Fire is zacht (spraak op een paar meter ~150-600)
-        if (rms > maxOf(stilsteBlok * 3f, 120f)) { spraakBlokken++; stilteBlokken = 0 }
-        else if (rms < maxOf(stilsteBlok * 2f, 80f)) stilteBlokken++
+        // Vooral ten opzichte van de stilte in de kamer: de microfoon van de Fire is zacht (zacht gezegd "lamp uit"
+        // haalt maar ~200, in een stille kamer is het ~5). Tegen spookcommando's waakt vooral Vosk (zeker van een commando).
+        if (rms > maxOf(stilsteBlok * 3f, 50f)) { spraakBlokken++; stilteBlokken = 0 }
+        else if (rms < maxOf(stilsteBlok * 2f, 35f)) stilteBlokken++
         else stilteBlokken = 0
-        // Minstens ~0,3 s gepraat; is de zin al een compleet commando, dan na 0,16 s stilte klaar, anders na 0,32 s
-        if (spraakBlokken >= 4 && (stilteBlokken >= 4 || (stilteBlokken >= 2 && Verstaan.compleet))) eindeGeluid()
+        // Minstens ~0,25 s gepraat; is de zin al een compleet commando, dan na 0,16 s stilte klaar, anders na 0,32 s
+        if (spraakBlokken >= minSpraak() && (stilteBlokken >= 4 || (stilteBlokken >= 2 && Verstaan.compleet))) eindeGeluid()
     }
 
     private fun eindeGeluid() {
@@ -99,7 +103,7 @@ class Assistent(private val ctx: Context) {
         fase = Fase.DENKEN
         status("denken", stap = "verstaan")
         val mijn = beurt
-        val spraak = spraakBlokken >= 4
+        val spraak = spraakBlokken >= minSpraak()
         Verstaan.einde { commando -> h.post { if (mijn == beurt) naVerstaan(commando, spraak) } }
     }
 
