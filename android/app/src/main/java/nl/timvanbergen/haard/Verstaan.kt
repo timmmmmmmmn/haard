@@ -132,10 +132,10 @@ object Verstaan {
         }.start()
     }
 
-    private fun ws(type: String): JSONObject? {
+    private fun ws(type: String, extra: JSONObject = JSONObject()): JSONObject? {
         val klaar = CountDownLatch(1)
         var uit: JSONObject? = null
-        HomeAssistant.Socket.stuur(JSONObject().put("type", type)) { r -> uit = r.optJSONObject("result"); klaar.countDown() }
+        HomeAssistant.Socket.stuur(extra.put("type", type)) { r -> uit = r.optJSONObject("result"); klaar.countDown() }
         klaar.await(15, TimeUnit.SECONDS)
         return uit
     }
@@ -152,12 +152,12 @@ object Verstaan {
         if (!HomeAssistant.ingelogd) return emptyMap()
         val lijst = ws("homeassistant/expose_entity/list")?.optJSONObject("exposed_entities") ?: return emptyMap()
         val ids = lijst.keys().asSequence().filter { lijst.optJSONObject(it)?.optBoolean("conversation") == true }.toSet()
+        // De aliassen ("mijn lamp", "kerstlampjes") staan niet in config/entity_registry/list, wel in get_entries
         val aliassen = HashMap<String, List<String>>()
-        wsLijst("config/entity_registry/list")?.let { l ->
-            for (i in 0 until l.length()) {
-                val e = l.getJSONObject(i)
-                val a = e.optJSONArray("aliases") ?: continue
-                aliassen[e.optString("entity_id")] = (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() && s != "null" } }
+        ws("config/entity_registry/get_entries", JSONObject().put("entity_ids", JSONArray(ids.toList())))?.let { l ->
+            for (id in l.keys()) {
+                val a = l.optJSONObject(id)?.optJSONArray("aliases") ?: continue
+                aliassen[id] = (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotEmpty() && s != "null" } }
             }
         }
         val (code, tekst) = HomeAssistant.vraag("GET", "/api/states", null)
