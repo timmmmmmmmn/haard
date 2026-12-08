@@ -24,6 +24,8 @@ object Verstaan {
     @Volatile private var model: Model? = null
     private var vast: Recognizer? = null
     @Volatile private var zinnen: Map<String, String> = emptyMap()
+    // Dezelfde zinnen, maar alleen met woorden die Vosk kent (zie [kenbaar]); hier kiest de herkenner uit
+    private var gesproken: Map<String, String> = emptyMap()
     // Ook elk begin van een langere zin: is wat je tot nu toe zei een compleet commando dat nergens meer op doorgaat?
     private var voorvoegsels: Set<String> = emptySet()
     private var zinnenTijd = 0L
@@ -49,9 +51,31 @@ object Verstaan {
     private fun maakVast() {
         val m = model ?: return
         if (zinnen.isEmpty()) return
+        val kennis = HashMap<String, String?>()
+        gesproken = zinnen.entries.mapNotNull { (z, o) ->
+            val w = z.split(' ').map { kennis.getOrPut(it) { kenbaar(m, it) } ?: return@mapNotNull null }
+            w.joinToString(" ") to o
+        }.toMap()
+        android.util.Log.i("Haard", "Gesplitst: ${kennis.filter { it.value != null && it.value != it.key }}, onbekend: ${kennis.filterValues { it == null }.keys}")
         vast?.close()
-        vast = runCatching { Recognizer(m, 16000f, JSONArray(zinnen.keys.toList() + "[unk]").toString()).apply { setWords(true) } }.getOrNull()
-        voorvoegsels = zinnen.keys.flatMap { z -> z.indices.filter { z[it] == ' ' }.map { z.substring(0, it) } }.toSet()
+        vast = runCatching { Recognizer(m, 16000f, JSONArray(gesproken.keys.toList() + "[unk]").toString()).apply { setWords(true) } }.getOrNull()
+        voorvoegsels = gesproken.keys.flatMap { z -> z.indices.filter { z[it] == ' ' }.map { z.substring(0, it) } }.toSet()
+    }
+
+    private interface VoskWoorden : com.sun.jna.Library {
+        fun vosk_model_find_word(model: com.sun.jna.Pointer, word: String): Int
+    }
+    private val woorden: VoskWoorden by lazy { com.sun.jna.Native.load("vosk", VoskWoorden::class.java) }
+
+    /**
+     * Het woord zoals Vosk het kan horen: het woord zelf als het in de woordenlijst van het kleine model staat, anders
+     * in twee bekende stukken geknipt ("kerstlampjes" → "kerst lampjes"), of null als dat ook niet kan.
+     */
+    private fun kenbaar(m: Model, w: String): String? {
+        fun kent(x: String) = woorden.vosk_model_find_word(m.pointer, x) >= 0
+        if (kent(w)) return w
+        for (i in 3..w.length - 3) if (kent(w.substring(0, i)) && kent(w.substring(i))) return w.substring(0, i) + " " + w.substring(i)
+        return null
     }
 
     /** Begin van een commando: schoon beginnen. */
@@ -62,7 +86,7 @@ object Verstaan {
         val luid = harder(pcm)
         v.acceptWaveForm(luid, luid.size)
         val deel = JSONObject(v.partialResult).optString("partial").replace("[unk]", "").trim()
-        compleet = deel in zinnen && deel !in voorvoegsels
+        compleet = deel in gesproken && deel !in voorvoegsels
     }
 
     // De microfoon van de Fire is zacht (spraak ~150-600): voor Vosk tot zes keer harder. Het hardste stukje tot nu
@@ -92,7 +116,7 @@ object Verstaan {
             val o = JSONObject(r)
             val zeker = o.optJSONArray("result")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).optDouble("conf", 0.0) } }.orEmpty()
             android.util.Log.i("Haard", "Vosk vast: \"${o.optString("text")}\" ${zeker.map { (it * 100).toInt() }}")
-            Zinnen.herken(o.optString("text"), zeker, zinnen)
+            Zinnen.herken(o.optString("text"), zeker, gesproken)
         }
         dan(c)
         // Af en toe de namen in Home Assistant opnieuw ophalen (een nieuwe lamp of kamer komt zo vanzelf mee)
