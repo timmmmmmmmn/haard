@@ -14,10 +14,9 @@ class ZinnenTest {
         assertEquals("zet mijn lamp aan", zinnen["zet mijn lamp aan"])
         assertEquals("zet de lamp tim kamer op 50 procent", zinnen["zet de lamp tim kamer op vijftig procent"])
         assertEquals("zet mijn lamp op rood", zinnen["maak mijn lamp rood"])
-        assertEquals("zet een timer van 10 minuten", zinnen["zet een timer van tien minuten"])
         assertEquals("doe het licht in de slaapkamer tim uit", zinnen["doe het licht in de slaapkamer tim uit"])
-        assertEquals("zet het volume op 5", zinnen["volume op vijf"])
         assertNull(zinnen["zet temperatuur aan"]) // een sensor zet je niet aan
+        assertNull(zinnen["hoe laat is het"]) // alleen nog het huis bedienen
     }
 
     @Test fun herkennen() {

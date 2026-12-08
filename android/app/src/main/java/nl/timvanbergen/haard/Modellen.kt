@@ -8,8 +8,8 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
 /**
- * De spraakmodellen die op de tablet zelf draaien: Vosk (Nederlandse spraakherkenning, voor commando's) en
- * Piper met de stem Ronnie. Ze zijn samen ~140 MB en staan daarom niet in de app, maar worden één keer
+ * Het spraakmodel dat op de tablet zelf draait: Vosk (Nederlandse spraakherkenning, voor commando's). De zip
+ * (~140 MB, met ook de oude stem Ronnie, die niet meer gebruikt wordt) staat niet in de app, maar wordt één keer
  * opgehaald uit een release op GitHub. Zo blijven updates van de app klein.
  */
 object Modellen {
@@ -19,7 +19,6 @@ object Modellen {
 
     private lateinit var map: File
     val vosk: File get() = File(map, "vosk-nl")
-    val stem: File get() = File(map, "ronnie")
 
     @Volatile var klaar = false
         private set

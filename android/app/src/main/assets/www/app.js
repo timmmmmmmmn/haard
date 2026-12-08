@@ -363,8 +363,7 @@
 
   // ---------- Assistent ----------
   var LABELS = { luisteren: 'Ik luister…', denken: 'Even denken…', spreken: '', klaar: '', fout: '' };
-  var STAPPEN = { verstaan: 'Verstaan…', uitvoeren: 'Bezig…', ai: 'Gemini denkt na', zoeken: 'Even opzoeken…',
-    agenda: 'In je agenda kijken…', weer: 'Weerbericht ophalen…', muziek: 'Muziek zoeken…' };
+  var STAPPEN = { verstaan: 'Verstaan…', uitvoeren: 'Bezig…' };
   var verbergTimer = null, stapNu = null, stapSinds = 0, faseNu = '';
   function toonLabel(fase) {
     faseNu = fase;
@@ -431,9 +430,9 @@
     var naam = (d.model || '').replace(/_v[\d.]+$/, '').replace(/_/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); });
     $('wwSub').textContent = d.fout ? d.fout : d.aan ? 'Luistert naar “' + naam + '”' : 'Uit: tik op de microfoon om iets te vragen';
   };
-  // Vosk (verstaan) en Piper (stem) op de tablet: de eerste keer worden ze opgehaald
+  // Vosk (verstaan) op de tablet: de eerste keer wordt het model opgehaald
   berichten.modellen = function (d) {
-    $('modelSub').textContent = d.klaar ? 'Klaar: commando\'s en de stem werken zonder internet'
+    $('modelSub').textContent = d.klaar ? 'Klaar: commando\'s werken zonder internet'
       : d.fout ? d.fout + ' (probeert het straks opnieuw)' : 'Ophalen… ' + d.procent + '%';
   };
   berichten.meter = function (d) { $('meter').style.width = Math.round(d.kans * 100) + '%'; };
@@ -457,8 +456,6 @@
     $('stilTotWeekend').value = inst.stil_tot_weekend;
     $('nachtAan').checked = inst.nacht;
     $('versie').textContent = 'Versie ' + N.versie();
-    $('geminiSub').textContent = inst.gemini ? 'Sleutel ingesteld: wat geen vast commando is, gaat naar Gemini' : 'Geen sleutel: alleen commando\'s';
-    $('geminiKnop').textContent = inst.gemini ? 'Vervangen' : 'Opslaan';
     if (inst.ingelogd && haStatus.verbonden) laadKeuzes();
   }
 
@@ -497,13 +494,6 @@
   });
   $('uitlogKnop').addEventListener('click', function () { N.uitloggen(); setTimeout(vulInstellingen, 300); });
   $('wwAan').addEventListener('change', function () { zet('wekwoord', this.checked); });
-  $('geminiKnop').addEventListener('click', function () {
-    var t = $('geminiSleutel').value.trim();
-    N.gemini(t);
-    $('geminiSleutel').value = '';
-    toast(t ? 'Gemini-sleutel opgeslagen' : 'Gemini-sleutel gewist');
-    vulInstellingen();
-  });
   $('weerEntity').addEventListener('change', function () { zet('weer', this.value); laadWeer(); });
   $('stilAan').addEventListener('change', function () { zet('stil', this.checked); });
   $('stilVan').addEventListener('change', function () { zet('stil_van', this.value); });
@@ -539,7 +529,7 @@
     return c.toDataURL();
   }
   function demo() {
-    var s = { ha_url: 'https://ha.timvanbergen.nl', gemini: true, wekwoord: true, gevoeligheid: 'normaal', thema: 'donker',
+    var s = { ha_url: 'https://ha.timvanbergen.nl', wekwoord: true, gevoeligheid: 'normaal', thema: 'donker',
       foto_interval: 30, stil: true, stil_van: '23:00', stil_tot: '08:00', stil_tot_weekend: '10:00', nacht: false, nacht_van: '23:00', nacht_tot: '07:00', weer: '', ingelogd: true, token: false, media_toegang: true };
     var nu = Date.now();
     var fc = [0, 1, 2, 3, 4, 5].map(function (i) {
@@ -577,7 +567,7 @@
       luister: function () { haard.bericht('assist', { fase: 'luisteren' }); },
       stop: function () {}, media: function () {}, timerStop: function () {}, mediaToegang: function () {}, meten: function () {}, fotos: function () {},
       helderheid: function () {}, update: function () {}, open: function (u) { window.open(u); },
-      login: function () {}, token: function () {}, uitloggen: function () {}, gemini: function () {}
+      login: function () {}, token: function () {}, uitloggen: function () {}
     };
   }
 })();

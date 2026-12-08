@@ -13,30 +13,26 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Spraakherkenning op de tablet zelf (Vosk, klein Nederlands model). Twee herkenners luisteren tegelijk:
- *  - "vast" mag alleen kiezen uit de commando's van [Zinnen]: snel en zeker voor "doe het licht uit";
- *  - "vrij" schrijft alles uit; minder goed, alleen als terugval als Gemini er niet is.
+ * Spraakherkenning op de tablet zelf (Vosk, klein Nederlands model). De herkenner mag alleen kiezen uit de
+ * commando's van [Zinnen]: snel en zeker voor "doe het licht uit"; iets anders verstaat hij bewust niet.
  * Alles op één eigen draad; een uitkomst komt pas als het laatste geluid verwerkt is.
  */
 object Verstaan {
 
-    data class Uitkomst(val vrij: String, val commando: String?)
-
     private val draad = HandlerThread("verstaan").apply { start() }
     private val h = Handler(draad.looper)
-    private var model: Model? = null
-    @Volatile private var vrij: Recognizer? = null
+    @Volatile private var model: Model? = null
     private var vast: Recognizer? = null
     @Volatile private var zinnen: Map<String, String> = emptyMap()
-
-    /** Wat Home Assistant aan de assistent laat zien: de entiteiten en hun namen (ook voor [Gemini] en [Huis]). */
-    @Volatile var zichtbaar: Set<String> = emptySet()
-        private set
-    @Volatile var namen: List<String> = emptyList()
-        private set
+    // Ook elk begin van een langere zin: is wat je tot nu toe zei een compleet commando dat nergens meer op doorgaat?
+    private var voorvoegsels: Set<String> = emptySet()
     private var zinnenTijd = 0L
 
-    val klaar: Boolean get() = vrij != null
+    val klaar: Boolean get() = model != null
+
+    /** Het tussenresultaat is nu al een volledig commando: de assistent hoeft niet lang op stilte te wachten. */
+    @Volatile var compleet = false
+        private set
 
     fun laad(map: File) = h.post {
         if (model != null) return@post
@@ -44,7 +40,6 @@ object Verstaan {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
             val m = Model(map.path)
             model = m
-            vrij = Recognizer(m, 16000f).apply { setWords(true) }
             maakVast()
             android.util.Log.i("Haard", "Vosk geladen")
         }.onFailure { android.util.Log.e("Haard", "Vosk laden mislukt", it) }
@@ -56,15 +51,18 @@ object Verstaan {
         if (zinnen.isEmpty()) return
         vast?.close()
         vast = runCatching { Recognizer(m, 16000f, JSONArray(zinnen.keys.toList() + "[unk]").toString()).apply { setWords(true) } }.getOrNull()
+        voorvoegsels = zinnen.keys.flatMap { z -> z.indices.filter { z[it] == ' ' }.map { z.substring(0, it) } }.toSet()
     }
 
-    /** Begin van een vraag: allebei schoon beginnen. */
-    fun begin() = h.post { vrij?.reset(); vast?.reset(); piek = 400f }
+    /** Begin van een commando: schoon beginnen. */
+    fun begin() = h.post { vast?.reset(); piek = 400f; compleet = false }
 
     fun geluid(pcm: ByteArray) = h.post {
+        val v = vast ?: return@post
         val luid = harder(pcm)
-        vrij?.acceptWaveForm(luid, luid.size)
-        vast?.acceptWaveForm(luid, luid.size)
+        v.acceptWaveForm(luid, luid.size)
+        val deel = JSONObject(v.partialResult).optString("partial").replace("[unk]", "").trim()
+        compleet = deel in zinnen && deel !in voorvoegsels
     }
 
     // De microfoon van de Fire is zacht (spraak ~150-600): voor Vosk tot zes keer harder. Het hardste stukje tot nu
@@ -87,16 +85,16 @@ object Verstaan {
         return uit
     }
 
-    /** Klaar met praten: wat is er gezegd? [dan] komt op de verstaan-draad. */
-    fun einde(dan: (Uitkomst) -> Unit) = h.post {
-        val v = vrij?.finalResult?.let { JSONObject(it).optString("text").trim() }.orEmpty()
+    /** Klaar met praten: welk commando was het (of null)? [dan] komt op de verstaan-draad. */
+    fun einde(dan: (String?) -> Unit) = h.post {
+        compleet = false
         val c = vast?.finalResult?.let { r ->
             val o = JSONObject(r)
             val zeker = o.optJSONArray("result")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).optDouble("conf", 0.0) } }.orEmpty()
             android.util.Log.i("Haard", "Vosk vast: \"${o.optString("text")}\" ${zeker.map { (it * 100).toInt() }}")
             Zinnen.herken(o.optString("text"), zeker, zinnen)
         }
-        dan(Uitkomst(v, c))
+        dan(c)
         // Af en toe de namen in Home Assistant opnieuw ophalen (een nieuwe lamp of kamer komt zo vanzelf mee)
         if (System.currentTimeMillis() - zinnenTijd > 30 * 60_000) ververs()
     }
@@ -130,7 +128,6 @@ object Verstaan {
         if (!HomeAssistant.ingelogd) return emptyMap()
         val lijst = ws("homeassistant/expose_entity/list")?.optJSONObject("exposed_entities") ?: return emptyMap()
         val ids = lijst.keys().asSequence().filter { lijst.optJSONObject(it)?.optBoolean("conversation") == true }.toSet()
-        this.zichtbaar = ids
         val aliassen = HashMap<String, List<String>>()
         wsLijst("config/entity_registry/list")?.let { l ->
             for (i in 0 until l.length()) {
@@ -155,7 +152,6 @@ object Verstaan {
                 a.optJSONArray("aliases")?.let { al -> for (j in 0 until al.length()) kamers.add(al.optString(j)) }
             }
         }
-        namen = (apparaten.flatMap { it.namen } + kamers).filter { it.isNotBlank() }.distinct()
         return Zinnen.bouw(apparaten, kamers)
     }
 }

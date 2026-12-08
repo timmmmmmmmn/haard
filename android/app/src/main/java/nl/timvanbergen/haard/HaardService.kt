@@ -43,11 +43,16 @@ class HaardService : Service() {
             acquire()
         }
         HomeAssistant.Socket.start()
-        // Spraakherkenning en stem op de tablet zelf; de eerste keer worden de modellen opgehaald
-        Modellen.zorg(this) { Verstaan.laad(Modellen.vosk); Stem.laad(Modellen.stem) }
+        // Spraakherkenning op de tablet zelf; de eerste keer wordt het model opgehaald
+        Modellen.zorg(this) { Verstaan.laad(Modellen.vosk) }
         Esphome.start(this)
         start()
         stilteKlok.run()
+        // Had Android Haard afgesloten (te weinig geheugen), dan start alleen deze service weer: zonder het scherm
+        // valt de tablet na een minuut in slaap. Dus het scherm er ook weer bij halen.
+        klok.postDelayed({
+            if (!MainActivity.inFront) startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }, 5_000)
         // Testen zonder geluid in de kamer: staat er bij het starten een opname (16 kHz mono) in
         // Android/data/nl.timvanbergen.haard/files/test.wav (alleen via usb/adb te zetten), dan "hoort" Haard die
         // één keer alsof je het zei, en gooit hem daarna weg.
@@ -191,8 +196,7 @@ class HaardService : Service() {
                 val drempel = if (stil) maxOf(Instellingen.drempel, 0.7f) else Instellingen.drempel
                 val piek = if (stil) 0.9f else maxOf(Instellingen.drempel + 0.2f, 0.7f)
                 reeks = if (kans >= drempel) reeks + 1 else 0
-                if ((reeks >= 2 || kans >= piek) && nu > rustTot &&
-                    (a.fase == Assistent.Fase.RUST || a.fase == Assistent.Fase.SPREKEN)) {
+                if ((reeks >= 2 || kans >= piek) && nu > rustTot && a.fase == Assistent.Fase.RUST) {
                     reeks = 0
                     rustTot = nu + 2000
                     ww.leeg()

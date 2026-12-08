@@ -29,7 +29,8 @@ import javax.crypto.spec.SecretKeySpec
  *
  * De lampjes kunnen hun toestand niet melden: Haard onthoudt wat hij het laatst stuurde, en stuurt bij
  * elke "aan" de kleur opnieuw mee (dan klopt het weer als iemand de app of de knop gebruikte).
- * Na twee minuten zonder opdracht laat hij de verbinding los, zodat de iDeal LED-app er ook nog bij kan.
+ * De verbinding blijft altijd open (anders reageren ze pas na een paar seconden): valt hij weg, dan verbindt Haard
+ * vanzelf opnieuw. Zolang Haard verbonden is, kan de iDeal LED-app er niet bij.
  */
 @SuppressLint("MissingPermission")
 object Kerstlampjes {
@@ -40,13 +41,13 @@ object Kerstlampjes {
     private val OPDRACHT = UUID.fromString("d44bc439-abfd-45a2-b575-925416129600")
     private val SLEUTEL = byteArrayOf(0x34, 0x52, 0x2A, 0x5B, 0x7A, 0x6E, 0x49, 0x2C, 0x08, 0x09, 0x0A, 0x9D.toByte(),
         0x8D.toByte(), 0x2A, 0x23, 0xF8.toByte())
-    private const val LOSLATEN = 120_000L
+    private const val OPNIEUW = 30_000L
 
     private lateinit var ctx: Context
     private val werk = Executors.newSingleThreadScheduledExecutor()
     private var gatt: BluetoothGatt? = null
     private var kanaal: BluetoothGattCharacteristic? = null
-    private var loslaten: java.util.concurrent.ScheduledFuture<*>? = null
+    private var opnieuw: java.util.concurrent.ScheduledFuture<*>? = null
     // Gebeurtenissen uit de Bluetooth-callbacks: "verbonden", "diensten", "geschreven", "weg"
     private val gebeurt = LinkedBlockingQueue<String>()
 
@@ -58,6 +59,17 @@ object Kerstlampjes {
 
     fun start(c: Context) {
         ctx = c.applicationContext
+        werk.execute { houVerbonden() }
+    }
+
+    /** Verbinden als dat nog niet zo is; lukt het niet (lampjes uit), dan over een halve minuut weer. */
+    private fun houVerbonden() {
+        opnieuw?.cancel(false)
+        if (kanaal != null) return
+        if (runCatching { verbind() }.onFailure { Log.w(TAG, "verbinden", it) }.getOrNull() == null) {
+            sluit()
+            opnieuw = werk.schedule({ houVerbonden() }, OPNIEUW, TimeUnit.MILLISECONDS)
+        }
     }
 
     /** Opdracht uit Home Assistant; null = laten zoals het was. Het versturen gebeurt op de achtergrond. */
@@ -74,9 +86,10 @@ object Kerstlampjes {
         werk.execute {
             // Eén keer opnieuw proberen met een verse verbinding (de controller laat soms los)
             for (poging in 1..2) {
-                if (runCatching { stuur(pakketten) }.onFailure { Log.w(TAG, "poging $poging", it) }.getOrDefault(false)) break
+                if (runCatching { stuur(pakketten) }.onFailure { Log.w(TAG, "poging $poging", it) }.getOrDefault(false)) return@execute
                 sluit()
             }
+            houVerbonden()
         }
     }
 
@@ -96,7 +109,6 @@ object Kerstlampjes {
     // ---------- Bluetooth (alleen op de werkthread) ----------
 
     private fun stuur(pakketten: List<ByteArray>): Boolean {
-        loslaten?.cancel(false)
         val k = kanaal ?: verbind() ?: return false
         val g = gatt ?: return false
         for (p in pakketten) {
@@ -106,7 +118,6 @@ object Kerstlampjes {
             if (!g.writeCharacteristic(k)) return false
             if (wacht("geschreven", 3_000) == null) return false
         }
-        loslaten = werk.schedule({ sluit() }, LOSLATEN, TimeUnit.MILLISECONDS)
         return true
     }
 
@@ -175,8 +186,13 @@ object Kerstlampjes {
             if (staat == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS) gebeurt.offer("verbonden")
             else {
                 gebeurt.offer("weg")
-                // Losgelaten door de controller (of een app die het overnam): volgende opdracht verbindt opnieuw
-                werk.execute { if (gatt === g) sluit() }
+                // Losgelaten door de controller (stroom eraf, of een app die het overnam): straks opnieuw verbinden
+                werk.execute {
+                    if (gatt !== g) return@execute
+                    sluit()
+                    opnieuw?.cancel(false)
+                    opnieuw = werk.schedule({ houVerbonden() }, 5_000, TimeUnit.MILLISECONDS)
+                }
             }
         }
 

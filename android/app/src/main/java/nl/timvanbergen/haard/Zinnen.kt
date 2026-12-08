@@ -13,8 +13,6 @@ object Zinnen {
     private val AAN_UIT = setOf("light", "switch", "fan", "input_boolean")
     private val KLEUREN = listOf("rood", "oranje", "geel", "groen", "blauw", "paars", "roze", "wit")
     private val PROCENTEN = listOf(10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100)
-    private val MINUTEN = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 40, 45, 50, 60, 90)
-    private val SECONDEN = listOf(10, 15, 20, 30, 40, 45, 50, 60, 90)
 
     private val GETALLEN = mapOf(
         0 to "nul", 1 to "een", 2 to "twee", 3 to "drie", 4 to "vier", 5 to "vijf", 6 to "zes", 7 to "zeven", 8 to "acht",
@@ -28,7 +26,7 @@ object Zinnen {
         .replace('é', 'e').replace('ë', 'e').replace('ï', 'i').replace('ö', 'o')
         .replace("'", "").replace(Regex("[^a-z0-9 ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    /** Gesproken zin → opdracht voor Home Assistant (of voor de tablet zelf). */
+    /** Gesproken zin → opdracht voor Home Assistant. Alleen het huis bedienen: lampen en schakelaars. */
     fun bouw(apparaten: List<Apparaat>, kamers: List<String>): Map<String, String> {
         val z = LinkedHashMap<String, String>()
         fun zin(gezegd: String, opdracht: String = gezegd) { normaal(gezegd).takeIf { it.isNotEmpty() }?.let { z.putIfAbsent(it, opdracht) } }
@@ -62,24 +60,6 @@ object Zinnen {
             zin("doe alle lampen $w"); zin("doe alle lichten $w")
         }
 
-        zin("hoe laat is het"); zin("wat is de tijd", "hoe laat is het")
-        zin("welke dag is het"); zin("wat is de datum"); zin("welke datum is het", "wat is de datum")
-        for (v in listOf("van", "voor")) {
-            for (m in MINUTEN) zin("zet een timer $v ${GETALLEN[m]} ${if (m == 1) "minuut" else "minuten"}", "zet een timer van $m minuten")
-            for (s in SECONDEN) zin("zet een timer $v ${GETALLEN[s]} seconden", "zet een timer van $s seconden")
-            zin("zet een timer $v een uur", "zet een timer van 1 uur"); zin("zet een timer $v twee uur", "zet een timer van 2 uur")
-            zin("zet een timer $v een half uur", "zet een timer van 30 minuten"); zin("zet een timer $v een kwartier", "zet een timer van 15 minuten")
-        }
-        for (t in listOf("annuleer de timer", "stop de timer", "pauzeer de timer", "hervat de timer")) zin(t)
-
-        // Muziek en volume: die doet de tablet zelf ([Opdrachten.herken] kent ze)
-        for (t in listOf("stop", "pauze", "pauzeer", "zet de muziek op pauze", "muziek op pauze", "stop de muziek", "muziek uit",
-            "speel verder", "ga verder", "hervat", "muziek aan", "speel de muziek verder",
-            "volgende", "volgend nummer", "het volgende nummer", "volgende nummer", "sla over",
-            "vorige", "vorig nummer", "het vorige nummer", "vorige nummer",
-            "harder", "zachter", "zet het geluid harder", "zet het geluid zachter", "zet de muziek harder", "zet de muziek zachter",
-            "volume omhoog", "volume omlaag")) zin(t)
-        for (n in 0..10) { zin("zet het volume op ${GETALLEN[n]}", "zet het volume op $n"); zin("volume op ${GETALLEN[n]}", "zet het volume op $n") }
         return z
     }
 
