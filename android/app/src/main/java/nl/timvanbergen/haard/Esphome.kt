@@ -20,7 +20,7 @@ import java.security.MessageDigest
 /**
  * Haard als apparaat in Home Assistant, net als een Voice PE of Nest Hub: de ESPHome-API (zonder versleuteling,
  * alleen in het eigen netwerk). Home Assistant ziet zo een spraakassistent met timers en omroepen, een mediaspeler
- * en een schakelaar om de microfoon uit te zetten. Het verstaan zelf blijft lopen via [Assistent] (met de
+ * een schakelaar om de microfoon uit te zetten en de [Kerstlampjes] (via Bluetooth). Het verstaan zelf blijft lopen via [Assistent] (met de
  * spookcontrole), maar elke vraag krijgt het apparaat-ID mee: zo weet Home Assistant in welke kamer je staat.
  *
  * 's Nachts (stille tijd) speelt niets geluid af: omroepen en timers verschijnen dan alleen op het scherm.
@@ -30,6 +30,8 @@ object Esphome {
     private const val POORT = 6053
     private const val K_MEDIA = 1
     private const val K_MIC = 2
+    private const val K_KERST = 3
+    private const val RGB = 35 // ColorMode RGB
     // Spraakassistent + luidspreker + audio via de API + timers + omroepen
     private const val VA_FUNCTIES = 1 or 2 or 4 or 8 or 16
 
@@ -59,6 +61,7 @@ object Esphome {
         if (gestart) return
         gestart = true
         ctx = c.applicationContext
+        Kerstlampjes.start(ctx)
         Thread({ luister() }, "esphome").start()
         adverteer()
     }
@@ -126,15 +129,17 @@ object Esphome {
                 stuur(o, 63, Pb().s(1, "haard_media").f(2, K_MEDIA).s(3, "").s(5, "mdi:speaker").b(8, true)
                     .m(9, mp3).m(9, omroep).bytes())
                 stuur(o, 17, Pb().s(1, "microfoon_uit").f(2, K_MIC).s(3, "Microfoon uit").s(5, "mdi:microphone-off").u(8, 1).bytes())
+                stuur(o, 15, Pb().s(1, "kerstlampjes").f(2, K_KERST).s(3, "Kerstlampjes").u(12, RGB).s(14, "mdi:pine-tree").bytes())
                 stuur(o, 19)
             }
-            20 -> { uit = o; meldMedia(); meldMicrofoon(); zoekApparaat() }
+            20 -> { uit = o; meldMedia(); meldMicrofoon(); meldKerst(); zoekApparaat() }
             121 -> stuur(o, 122, Pb().m(1, Pb().s(1, "hey_fire").s(2, "Hey Fire").s(3, "nl").bytes())
                 .s(2, "hey_fire").u(3, 1).bytes())
             33 -> if (Pb.int(m, 1) == K_MIC) {
                 Instellingen.prefs.edit().putBoolean("microfoon_uit", Pb.bool(m, 2)).apply()
                 HaardService.herlaad(ctx); meldMicrofoon()
             }
+            32 -> if (Pb.int(m, 1) == K_KERST) kerstOpdracht(m)
             65 -> mediaOpdracht(m)
             115 -> timer(m)
             119 -> omroep(o, Pb.str(m, 1), Pb.str(m, 2), Pb.str(m, 3))
@@ -199,6 +204,22 @@ object Esphome {
     }
 
     private fun volledig(url: String) = if (url.startsWith("/")) Instellingen.haUrl.trimEnd('/') + url else url
+
+    // ---------- Kerstlampjes ----------
+
+    private fun meldKerst() {
+        val k = Kerstlampjes.kleur
+        stuur(uit, 24, Pb().f(1, K_KERST).b(2, Kerstlampjes.aan).fl(3, Kerstlampjes.helderheid).u(11, RGB).fl(10, 1f)
+            .fl(4, k[0]).fl(5, k[1]).fl(6, k[2]).bytes())
+    }
+
+    private fun kerstOpdracht(m: Map<Int, List<Any>>) {
+        Kerstlampjes.zet(
+            if (Pb.bool(m, 2)) Pb.bool(m, 3) else null,
+            if (Pb.bool(m, 4)) Pb.float(m, 5) else null,
+            if (Pb.bool(m, 6)) floatArrayOf(Pb.float(m, 7), Pb.float(m, 8), Pb.float(m, 9)) else null)
+        meldKerst()
+    }
 
     // ---------- Omroepen ----------
 

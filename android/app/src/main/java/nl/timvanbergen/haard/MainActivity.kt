@@ -104,6 +104,9 @@ class MainActivity : ComponentActivity() {
         val nodig = mutableListOf(Manifest.permission.RECORD_AUDIO)
         nodig += if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
         if (Build.VERSION.SDK_INT >= 33) nodig += Manifest.permission.POST_NOTIFICATIONS
+        // Kerstlampjes (Bluetooth)
+        nodig += if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
         val mist = nodig.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (mist.isNotEmpty()) vraagRechten.launch(mist.toTypedArray())
     }
