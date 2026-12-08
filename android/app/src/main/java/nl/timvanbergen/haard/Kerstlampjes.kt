@@ -27,10 +27,11 @@ import javax.crypto.spec.SecretKeySpec
  * met de controller. Protocol naar github.com/8none1/idealLED: 16 bytes, AES-128-ECB met een vaste sleutel,
  * command set TYPE2 (firmware TR2309R012-01, advertentietype 0x10).
  *
- * De lampjes kunnen hun toestand niet melden: Haard onthoudt wat hij het laatst stuurde, en stuurt bij
- * elke "aan" de kleur opnieuw mee (dan klopt het weer als iemand de app of de knop gebruikte).
+ * De lampjes kunnen hun toestand niet melden: Haard onthoudt wat hij het laatst stuurde. Aan en uit sturen alleen
+ * aan of uit, zodat het patroon dat in de iDeal LED-app gemaakt is blijft staan; alleen als je in Home Assistant
+ * zelf een kleur of helderheid kiest, gaat er een kleur naar de lampjes (en is het patroon weg).
  * De verbinding blijft altijd open (anders reageren ze pas na een paar seconden): valt hij weg, dan verbindt Haard
- * vanzelf opnieuw. Zolang Haard verbonden is, kan de iDeal LED-app er niet bij.
+ * vanzelf opnieuw. Zolang Haard verbonden is, kan de iDeal LED-app er niet bij: daarvoor is [vrijgeven].
  */
 @SuppressLint("MissingPermission")
 object Kerstlampjes {
@@ -42,12 +43,14 @@ object Kerstlampjes {
     private val SLEUTEL = byteArrayOf(0x34, 0x52, 0x2A, 0x5B, 0x7A, 0x6E, 0x49, 0x2C, 0x08, 0x09, 0x0A, 0x9D.toByte(),
         0x8D.toByte(), 0x2A, 0x23, 0xF8.toByte())
     private const val OPNIEUW = 30_000L
+    private const val VRIJ = 5 * 60_000L
 
     private lateinit var ctx: Context
     private val werk = Executors.newSingleThreadScheduledExecutor()
     private var gatt: BluetoothGatt? = null
     private var kanaal: BluetoothGattCharacteristic? = null
     private var opnieuw: java.util.concurrent.ScheduledFuture<*>? = null
+    @Volatile private var vrijTot = 0L
     // Gebeurtenissen uit de Bluetooth-callbacks: "verbonden", "diensten", "geschreven", "weg"
     private val gebeurt = LinkedBlockingQueue<String>()
 
@@ -70,16 +73,26 @@ object Kerstlampjes {
     private fun houVerbonden() {
         opnieuw?.cancel(false)
         if (kanaal != null) return
+        val wacht = vrijTot - SystemClock.elapsedRealtime()
+        if (wacht > 0) { opnieuw = werk.schedule({ houVerbonden() }, wacht, TimeUnit.MILLISECONDS); return }
         if (runCatching { verbind() }.onFailure { Log.w(TAG, "verbinden", it) }.getOrNull() == null) {
             sluit()
             opnieuw = werk.schedule({ houVerbonden() }, OPNIEUW, TimeUnit.MILLISECONDS)
             return
         }
         Log.i(TAG, "verbonden, toestand: ${if (aan) "aan" else "uit"}")
-        if (!runCatching { stuur(pakketten()) }.getOrDefault(false)) {
+        if (!runCatching { stuur(pakketten(kleur = false)) }.getOrDefault(false)) {
             sluit()
             opnieuw = werk.schedule({ houVerbonden() }, 5_000, TimeUnit.MILLISECONDS)
         }
+    }
+
+    /** Knop in Home Assistant: vijf minuten loslaten, zodat de iDeal LED-app erbij kan (een patroon instellen). */
+    fun vrijgeven() = werk.execute {
+        vrijTot = SystemClock.elapsedRealtime() + VRIJ
+        sluit()
+        Log.i(TAG, "vrijgegeven voor de app")
+        houVerbonden()
     }
 
     /** Opdracht uit Home Assistant; null = laten zoals het was. Het versturen gebeurt op de achtergrond. */
@@ -89,8 +102,10 @@ object Kerstlampjes {
             nieuweHelderheid?.let { putFloat("kerst_helderheid", it.coerceIn(0f, 1f)) }
             nieuweKleur?.let { putFloat("kerst_r", it[0]); putFloat("kerst_g", it[1]); putFloat("kerst_b", it[2]) }
         }.apply()
-        val pakketten = pakketten()
+        val pakketten = pakketten(kleur = nieuweHelderheid != null || nieuweKleur != null)
         werk.execute {
+            // Een opdracht uit Home Assistant gaat voor: dan niet langer vrijgeven
+            vrijTot = 0L
             // Eén keer opnieuw proberen met een verse verbinding (de controller laat soms los)
             for (poging in 1..2) {
                 if (runCatching { stuur(pakketten) }.onFailure { Log.w(TAG, "poging $poging", it) }.getOrDefault(false)) return@execute
@@ -100,10 +115,11 @@ object Kerstlampjes {
         }
     }
 
-    private fun pakketten() = if (aan) listOf(
-        pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01),
-        kleurPakket()
-    ) else listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00))
+    private fun pakketten(kleur: Boolean) = when {
+        !aan -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x00))
+        kleur -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01), kleurPakket())
+        else -> listOf(pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01))
+    }
 
     private fun kleurPakket(): ByteArray {
         // De controller wil 5 bits per kleur (0..31): volle 8 bits kan, maar trekt te veel stroom

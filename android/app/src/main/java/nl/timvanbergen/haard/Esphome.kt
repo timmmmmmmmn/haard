@@ -31,6 +31,7 @@ object Esphome {
     private const val K_MEDIA = 1
     private const val K_MIC = 2
     private const val K_KERST = 3
+    private const val K_KERST_VRIJ = 4
     private const val RGB = 35 // ColorMode RGB
     // Spraakassistent + luidspreker + audio via de API + timers + omroepen
     private const val VA_FUNCTIES = 1 or 2 or 4 or 8 or 16
@@ -130,6 +131,8 @@ object Esphome {
                     .m(9, mp3).m(9, omroep).bytes())
                 stuur(o, 17, Pb().s(1, "microfoon_uit").f(2, K_MIC).s(3, "Microfoon uit").s(5, "mdi:microphone-off").u(8, 1).bytes())
                 stuur(o, 15, Pb().s(1, "kerstlampjes").f(2, K_KERST).s(3, "Kerstlampjes").u(12, RGB).s(14, "mdi:pine-tree").bytes())
+                stuur(o, 61, Pb().s(1, "kerstlampjes_vrijgeven").f(2, K_KERST_VRIJ).s(3, "Kerstlampjes vrijgeven voor de app (5 min)")
+                    .s(5, "mdi:bluetooth-off").bytes())
                 stuur(o, 19)
             }
             20 -> { uit = o; meldMedia(); meldMicrofoon(); meldKerst(); zoekApparaat() }
@@ -140,6 +143,7 @@ object Esphome {
                 HaardService.herlaad(ctx); meldMicrofoon()
             }
             32 -> if (Pb.int(m, 1) == K_KERST) kerstOpdracht(m)
+            62 -> if (Pb.int(m, 1) == K_KERST_VRIJ) Kerstlampjes.vrijgeven()
             65 -> mediaOpdracht(m)
             115 -> timer(m)
             119 -> omroep(o, Pb.str(m, 1), Pb.str(m, 2), Pb.str(m, 3))
