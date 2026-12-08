@@ -169,19 +169,20 @@
     cx.globalAlpha = 1; cx.globalCompositeOperation = 'source-over';
   }
 
-  // Zo weinig beelden als het kan (de Fire is zuinig): neerslag en vuurwerk 25 per seconde,
+  // Zo weinig beelden als het kan (de Fire is traag): vuurwerk 25 per seconde, regen 15, sneeuw en kerst 10,
   // langzaam drijvende wolken en twinkelende sterren 8 per seconde, een stille lucht 1 per seconde.
   var vorige = 0, laatst = 0, loopt = false, tussen = 125;
   function kiesTempo() {
     var s = staat.feest;
-    tussen = deeltjes.length || s === 'vuurwerk' || s === 'kerst' ? 40 : wolken.length ? 125 : sterren.length ? 250 : 1000;
+    var regen = deeltjes.some(function (d) { return d.soort === 'regen'; });
+    tussen = s === 'vuurwerk' ? 40 : regen ? 66 : deeltjes.length || s === 'kerst' ? 100 : wolken.length ? 125 : sterren.length ? 250 : 1000;
   }
   var keten = 0; // elke start krijgt een nummer: een oude lus stopt vanzelf
   function lus(mijn) {
     return function beeldVan(ms) {
       if (!loopt || mijn !== keten) return;
       // Bij een laag tempo niet elk schermbeeld wakker worden, maar pas vlak voor het volgende beeld
-      if (tussen >= 125) setTimeout(function () { requestAnimationFrame(beeldVan); }, tussen - 20);
+      if (tussen >= 60) setTimeout(function () { requestAnimationFrame(beeldVan); }, tussen - 20);
       else requestAnimationFrame(beeldVan);
       beeld(ms);
     };
