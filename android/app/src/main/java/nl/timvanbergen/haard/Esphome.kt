@@ -63,6 +63,7 @@ object Esphome {
         gestart = true
         ctx = c.applicationContext
         Kerstlampjes.start(ctx)
+        Kerstloket.start()
         Thread({ luister() }, "esphome").start()
         adverteer()
     }
@@ -131,7 +132,7 @@ object Esphome {
                     .m(9, mp3).m(9, omroep).bytes())
                 stuur(o, 17, Pb().s(1, "microfoon_uit").f(2, K_MIC).s(3, "Microfoon uit").s(5, "mdi:microphone-off").u(8, 1).bytes())
                 stuur(o, 15, Pb().s(1, "kerstlampjes").f(2, K_KERST).s(3, "Kerstlampjes").u(12, RGB).s(14, "mdi:pine-tree")
-                    .s(11, "None").s(11, Kerstlampjes.MUZIEK).bytes())
+                    .s(11, "None").s(11, Kerstlampjes.MUZIEK).s(11, Kerstlampjes.TEKENING).bytes())
                 stuur(o, 61, Pb().s(1, "kerstlampjes_vrijgeven").f(2, K_KERST_VRIJ).s(3, "Kerstlampjes vrijgeven voor de app (5 min)")
                     .s(5, "mdi:bluetooth-off").bytes())
                 stuur(o, 19)
@@ -212,10 +213,14 @@ object Esphome {
 
     // ---------- Kerstlampjes ----------
 
-    private fun meldKerst() {
+    fun meldKerst() {
         val k = Kerstlampjes.kleur
         stuur(uit, 24, Pb().f(1, K_KERST).b(2, Kerstlampjes.aan).fl(3, Kerstlampjes.helderheid).u(11, RGB).fl(10, 1f)
-            .fl(4, k[0]).fl(5, k[1]).fl(6, k[2]).s(9, if (Kerstlampjes.muziek) Kerstlampjes.MUZIEK else "None").bytes())
+            .fl(4, k[0]).fl(5, k[1]).fl(6, k[2]).s(9, when {
+                Kerstlampjes.muziek -> Kerstlampjes.MUZIEK
+                Kerstlampjes.tekening -> Kerstlampjes.TEKENING
+                else -> "None"
+            }).bytes())
     }
 
     private fun kerstOpdracht(m: Map<Int, List<Any>>) {

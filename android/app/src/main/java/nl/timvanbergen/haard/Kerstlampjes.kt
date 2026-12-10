@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.ScanCallback
@@ -18,6 +19,7 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
@@ -30,6 +32,8 @@ import javax.crypto.spec.SecretKeySpec
  * De lampjes kunnen hun toestand niet melden: Haard onthoudt wat hij het laatst stuurde. Aan en uit sturen alleen
  * aan of uit, zodat het patroon dat in de iDeal LED-app gemaakt is blijft staan; alleen als je in Home Assistant
  * zelf een kleur of helderheid kiest, gaat er een kleur naar de lampjes (en is het patroon weg).
+ * Met [teken] krijgt elk lampje een eigen kleur (de "graffiti" uit de iDeal LED-app); de Kerstboom-app stuurt die via
+ * [Kerstloket]. De laatste tekening blijft bewaard en is in Home Assistant terug te zetten als effect [TEKENING].
  * De verbinding blijft altijd open (anders reageren ze pas na een paar seconden): valt hij weg, dan verbindt Haard
  * vanzelf opnieuw. Zolang Haard verbonden is, kan de iDeal LED-app er niet bij: daarvoor is [vrijgeven].
  */
@@ -45,6 +49,10 @@ object Kerstlampjes {
     private const val OPNIEUW = 30_000L
     private const val VRIJ = 5 * 60_000L
     const val MUZIEK = "🎵 Muziek"
+    const val TEKENING = "🎄 Tekening"
+    // Volle helderheid trekt te veel stroom (zie [kleurPakket]): een tekening gaat tot 60 %
+    private const val MAX_FEL = 0.6f
+    private val CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
 
     private lateinit var ctx: Context
     private val werk = Executors.newSingleThreadScheduledExecutor()
@@ -62,6 +70,18 @@ object Kerstlampjes {
     val helderheid get() = Instellingen.prefs.getFloat("kerst_helderheid", 1f)
     val kleur get() = floatArrayOf(
         Instellingen.prefs.getFloat("kerst_r", 1f), Instellingen.prefs.getFloat("kerst_g", 0.55f), Instellingen.prefs.getFloat("kerst_b", 0.15f))
+    /** De tekening staat op de lampjes (of komt terug bij aanzetten). */
+    val tekening get() = Instellingen.prefs.getBoolean("kerst_tekening", false)
+    /** Aantal lampjes uit de advertentie van de controller, 0 = nog niet bekend. */
+    val aantal get() = Instellingen.prefs.getInt("kerst_aantal", 0).takeIf { it in 1..2048 } ?: 0
+    /** De laatste tekening: drie bytes (rood, groen, blauw) per lampje. */
+    val leds: ByteArray get() = Instellingen.prefs.getString("kerst_leds", null)
+        ?.chunked(2)?.map { it.toInt(16).toByte() }?.toByteArray() ?: ByteArray(0)
+
+    // Wat er in de tekenmodus op de lampjes staat (alleen op de werkthread); null = niet in de tekenmodus
+    private var opLampjes: ByteArray? = null
+    // De nieuwste tekening die nog weg moet: tussenliggende tekeningen tijdens het vegen slaan we over
+    private val wachtend = AtomicReference<ByteArray?>()
 
     fun start(c: Context) {
         ctx = c.applicationContext
@@ -85,7 +105,10 @@ object Kerstlampjes {
         }
         Log.i(TAG, "verbonden, toestand: ${if (aan) "aan" else "uit"}")
         val pakketten = when { !aan -> listOf(UIT); muziek -> listOf(AAN, MUZIEK_AAN); else -> listOf(AAN) }
-        if (!runCatching { stuur(pakketten) }.getOrDefault(false)) {
+        val gelukt = runCatching {
+            stuur(pakketten) && (!aan || muziek || !tekening || stuurTekening(leds))
+        }.getOrDefault(false)
+        if (!gelukt) {
             sluit()
             opnieuw = werk.schedule({ houVerbonden() }, 5_000, TimeUnit.MILLISECONDS)
         }
@@ -100,42 +123,115 @@ object Kerstlampjes {
     }
 
     /**
-     * Opdracht uit Home Assistant; null = laten zoals het was. [nieuwEffect] is [MUZIEK] of "None". Uitzetten of een
-     * kleur kiezen stopt de muziekmodus ook. Het versturen gebeurt op de achtergrond.
+     * Opdracht uit Home Assistant; null = laten zoals het was. [nieuwEffect] is [MUZIEK], [TEKENING] of "None".
+     * Uitzetten of een kleur kiezen stopt de muziekmodus ook; aanzetten na uitzetten brengt de tekening terug.
+     * Het versturen gebeurt op de achtergrond.
      */
     fun zet(nieuwAan: Boolean?, nieuweHelderheid: Float?, nieuweKleur: FloatArray?, nieuwEffect: String? = null) {
         val kleur = nieuweHelderheid != null || nieuweKleur != null
         val wasMuziek = muziek
-        val wilMuziek = nieuwAan != false && when {
-            nieuwEffect != null -> nieuwEffect == MUZIEK
-            kleur -> false
-            else -> wasMuziek
+        val effect = when {
+            nieuwAan == false -> null
+            nieuwEffect != null -> nieuwEffect.takeIf { it == MUZIEK || it == TEKENING && leds.isNotEmpty() }
+            kleur -> null
+            wasMuziek -> MUZIEK
+            tekening -> TEKENING
+            else -> null
         }
         Instellingen.prefs.edit().apply {
             nieuwAan?.let { putBoolean("kerst_aan", it) }
             nieuweHelderheid?.let { putFloat("kerst_helderheid", it.coerceIn(0f, 1f)) }
             nieuweKleur?.let { putFloat("kerst_r", it[0]); putFloat("kerst_g", it[1]); putFloat("kerst_b", it[2]) }
-            putBoolean("kerst_muziek", wilMuziek && aan)
+            putBoolean("kerst_muziek", effect == MUZIEK && aan)
+            // Bij uitzetten blijft de tekening onthouden, zodat aanzetten hem terugbrengt
+            if (nieuwAan != false) putBoolean("kerst_tekening", effect == TEKENING)
         }.apply()
         val pakketten = when {
             !aan -> (if (wasMuziek) MUZIEK_UIT else emptyList()) + UIT
-            wilMuziek -> listOf(AAN, MUZIEK_AAN)
+            effect == MUZIEK -> listOf(AAN, MUZIEK_AAN)
             // Uit de muziekmodus: zo komt het patroon uit de app terug (zelf uitgeprobeerd)
             wasMuziek -> MUZIEK_UIT + UIT + AAN + (if (kleur) listOf(kleurPakket()) else emptyList())
             kleur -> listOf(AAN, kleurPakket())
             else -> listOf(AAN)
         }
+        val tekenen = aan && effect == TEKENING
         werk.execute {
             // Een opdracht uit Home Assistant gaat voor: dan niet langer vrijgeven
             vrijTot = 0L
+            // Uit de tekenmodus voor een kleur of muziek; voor de tekening zelf alles opnieuw sturen
+            val vooraf = if (opLampjes != null && aan && !tekenen) listOf(tekenStop(false)) else emptyList()
+            opLampjes = null
             // Eén keer opnieuw proberen met een verse verbinding (de controller laat soms los)
             for (poging in 1..2) {
-                if (runCatching { stuur(pakketten) }.onFailure { Log.w(TAG, "poging $poging", it) }.getOrDefault(false)) return@execute
+                val gelukt = runCatching { stuur(vooraf + pakketten) && (!tekenen || stuurTekening(leds)) }
+                    .onFailure { Log.w(TAG, "poging $poging", it) }.getOrDefault(false)
+                if (gelukt) return@execute
                 sluit()
             }
             houVerbonden()
         }
     }
+
+    /**
+     * Elk lampje een eigen kleur (drie bytes per lampje, in de volgorde van het snoer). Komen er tijdens het versturen
+     * nieuwe tekeningen bij, dan gaat alleen de nieuwste. De muziekmodus stopt.
+     */
+    fun teken(rgb: ByteArray) {
+        Instellingen.prefs.edit().putString("kerst_leds", rgb.joinToString("") { "%02x".format(it) })
+            .putBoolean("kerst_aan", true).putBoolean("kerst_tekening", true).apply()
+        if (wachtend.getAndSet(rgb) != null) return
+        werk.execute {
+            val nieuw = wachtend.getAndSet(null) ?: return@execute
+            vrijTot = 0L
+            val eerst = if (muziek) MUZIEK_UIT + UIT else emptyList()
+            Instellingen.prefs.edit().putBoolean("kerst_muziek", false).apply()
+            for (poging in 1..2) {
+                val gelukt = runCatching { stuur(eerst) && stuurTekening(nieuw) }
+                    .onFailure { Log.w(TAG, "tekenen, poging $poging", it) }.getOrDefault(false)
+                if (gelukt) return@execute
+                sluit()
+            }
+            houVerbonden()
+        }
+    }
+
+    /**
+     * Stuurt een tekening (op de werkthread). Alleen wat anders is dan op de lampjes staat gaat erheen; is één kleur
+     * in de meerderheid, dan eerst alles in die kleur en daarna de rest.
+     */
+    private fun stuurTekening(rgb: ByteArray): Boolean {
+        val n = minOf(rgb.size / 3, aantal.takeIf { it > 0 } ?: 1000)
+        if (n == 0) return true
+        val kleuren = IntArray(n) { i -> (0..2).fold(0) { k, j -> (k shl 8) or (rgb[i * 3 + j].toInt() and 0xff) } }
+        val oud = opLampjes?.takeIf { it.size == n * 3 }?.let { o -> IntArray(n) { i -> (0..2).fold(0) { k, j -> (k shl 8) or (o[i * 3 + j].toInt() and 0xff) } } }
+        if (oud == null) {
+            // De tekenmodus in ("DEN 0", zoals de tekenpagina van de app)
+            if (!stuur(listOf(AAN, pakket(0x04, 0x44, 0x45, 0x4E, 0x00)), pauze = 150)) return false
+            opLampjes = null
+        }
+        val (vaak, hoeveel) = kleuren.toList().groupingBy { it }.eachCount().maxByOrNull { it.value }!!.toPair()
+        val pakketten = ArrayList<ByteArray>()
+        val nu = if (oud == null || 1 + n - hoeveel < (0 until n).count { oud[it] != kleuren[it] }) {
+            pakketten += lampje(0, n, vaak)
+            IntArray(n) { vaak }
+        } else oud
+        for (i in 0 until n) if (nu[i] != kleuren[i]) pakketten += lampje(1, i, kleuren[i])
+        val t = SystemClock.elapsedRealtime()
+        if (!stuur(pakketten, pauze = 12)) return false
+        opLampjes = rgb.copyOf(n * 3)
+        Log.i(TAG, "tekening: ${pakketten.size} pakketten voor $n lampjes in ${SystemClock.elapsedRealtime() - t} ms")
+        return true
+    }
+
+    /**
+     * "DOOD" zoals de smartlights-kant van de app hem stuurt (productType 3, advertentietype 0x10): soort 0 = alle
+     * [plek] lampjes, soort 1 = alleen lampje [plek] (16 bits); stijl 2 = stilstaand, dan snelheid, kleur en helderheid.
+     */
+    private fun lampje(soort: Int, plek: Int, rgb: Int) = pakket(0x0D, 0x44, 0x4F, 0x4F, 0x44, soort, plek shr 8, plek and 0xff,
+        2, 100, (rgb shr 16) and 0xff, (rgb shr 8) and 0xff, rgb and 0xff, Math.round(100 * MAX_FEL))
+
+    /** "DSTOP": de tekenmodus uit; [houden] = de tekening blijft staan. */
+    private fun tekenStop(houden: Boolean) = pakket(0x05, 0x44, 0x53, 0x54, 0x4F, 0x50, if (houden) 1 else 0)
 
     // "TURN", "MIC" en "RSTOPR" zoals de iDeal LED-app ze stuurt (github.com/HanagataGH/idealled, LightStripBleSendData)
     private val AAN = pakket(0x05, 0x54, 0x55, 0x52, 0x4E, 0x01)
@@ -159,7 +255,7 @@ object Kerstlampjes {
 
     // ---------- Bluetooth (alleen op de werkthread) ----------
 
-    private fun stuur(pakketten: List<ByteArray>): Boolean {
+    private fun stuur(pakketten: List<ByteArray>, pauze: Long = if (pakketten.size > 2) 400 else 0): Boolean {
         val k = kanaal ?: verbind() ?: return false
         val g = gatt ?: return false
         for (p in pakketten) {
@@ -169,7 +265,7 @@ object Kerstlampjes {
             if (!g.writeCharacteristic(k)) return false
             if (wacht("geschreven", 3_000) == null) return false
             // Een reeks (uit de muziekmodus) heeft tijd nodig tussen de stappen
-            if (pakketten.size > 2) SystemClock.sleep(400)
+            if (pauze > 0) SystemClock.sleep(pauze)
         }
         return true
     }
@@ -181,8 +277,9 @@ object Kerstlampjes {
             repeat(50) { if (!adapter.isEnabled) SystemClock.sleep(200) }
             if (!adapter.isEnabled) return null
         }
-        val apparaat = Instellingen.prefs.getString("kerst_adres", null)?.let { adapter.getRemoteDevice(it) }
-            ?: zoek(adapter) ?: return null
+        // Het aantal lampjes staat alleen in de advertentie: zolang dat onbekend is eerst even zoeken
+        val apparaat = Instellingen.prefs.getString("kerst_adres", null)?.takeIf { aantal > 0 }?.let { adapter.getRemoteDevice(it) }
+            ?: zoek(adapter) ?: Instellingen.prefs.getString("kerst_adres", null)?.let { adapter.getRemoteDevice(it) } ?: return null
         gebeurt.clear()
         val g = apparaat.connectGatt(ctx, false, terug, BluetoothDevice.TRANSPORT_LE)
         gatt = g
@@ -194,6 +291,14 @@ object Kerstlampjes {
         g.discoverServices()
         if (wacht("diensten", 10_000) == null) return null
         val k = g.getService(DIENST)?.getCharacteristic(OPDRACHT) ?: return null
+        // Meldingen aan (voor het antwoord op de vraag naar het aantal lampjes)
+        g.getService(DIENST)?.characteristics?.firstOrNull { it.properties and BluetoothGattCharacteristic.PROPERTY_NOTIFY != 0 }?.let { m ->
+            g.setCharacteristicNotification(m, true)
+            m.getDescriptor(CCCD)?.let { d ->
+                d.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                if (g.writeDescriptor(d)) wacht("beschreven", 3_000)
+            }
+        }
         // De controller heeft na het verbinden even nodig, anders mist hij de eerste opdracht
         SystemClock.sleep(1_500)
         kanaal = k
@@ -214,9 +319,24 @@ object Kerstlampjes {
         SystemClock.sleep(8_000)
         runCatching { scanner.stopScan(cb) }
         val beste = synchronized(gevonden) { gevonden.values.maxByOrNull { it.rssi } } ?: return null
-        Log.i(TAG, "gevonden: ${beste.scanRecord?.deviceName} ${beste.device.address} ${beste.rssi} dBm")
-        Instellingen.prefs.edit().putString("kerst_adres", beste.device.address).apply()
+        val n = beste.scanRecord?.bytes?.let { aantalUit(it) } ?: 0
+        Log.i(TAG, "gevonden: ${beste.scanRecord?.deviceName} ${beste.device.address} ${beste.rssi} dBm, $n lampjes")
+        Instellingen.prefs.edit().putString("kerst_adres", beste.device.address).apply { if (n > 0) putInt("kerst_aantal", n) }.apply()
         return beste.device
+    }
+
+    /** Aantal lampjes uit de fabrikantgegevens ("TR\u0000a…", bytes 11 en 12, hoog eerst), zoals BleConfig.getLampCount in de app. */
+    private fun aantalUit(r: ByteArray): Int {
+        var i = 0
+        while (i < r.size) {
+            val len = r[i].toInt() and 0xff
+            if (len == 0) { i++; continue }
+            val d = r.copyOfRange(i + 1, minOf(i + 1 + len, r.size))
+            if (len > 12 && d.size > 12 && d[0] == 0xFF.toByte() && d[1] == 'T'.code.toByte() && d[2] == 'R'.code.toByte())
+                return ((d[11].toInt() and 0xff) shl 8) or (d[12].toInt() and 0xff)
+            i += 1 + len
+        }
+        return 0
     }
 
     private fun wacht(wat: String, ms: Long): String? {
@@ -232,6 +352,15 @@ object Kerstlampjes {
         gatt?.let { runCatching { it.disconnect(); it.close() } }
         gatt = null
         kanaal = null
+        opLampjes = null
+    }
+
+    /** Melding van de controller (versleuteld, bijv. "TURNOK", "DOODOK"): alleen voor het logboek. */
+    private fun melding(data: ByteArray) {
+        val d = runCatching {
+            Cipher.getInstance("AES/ECB/NoPadding").apply { init(Cipher.DECRYPT_MODE, SecretKeySpec(SLEUTEL, "AES")) }.doFinal(data)
+        }.getOrDefault(data)
+        Log.d(TAG, "melding: ${String(d, Charsets.ISO_8859_1).filter { it in ' '..'~' }}")
     }
 
     private val terug = object : BluetoothGattCallback() {
@@ -255,6 +384,15 @@ object Kerstlampjes {
 
         override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int) {
             if (status == BluetoothGatt.GATT_SUCCESS) gebeurt.offer("geschreven") else gebeurt.offer("weg")
+        }
+
+        override fun onDescriptorWrite(g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int) {
+            gebeurt.offer("beschreven")
+        }
+
+        @Deprecated("Fire OS 7 = Android 9")
+        override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) {
+            c.value?.let { v -> werk.execute { melding(v) } }
         }
     }
 }
