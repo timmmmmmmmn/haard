@@ -33,7 +33,7 @@ De XPS-server (Whisper, Ollama, Piper, Speech-to-Phrase) in `server/` wordt op d
 - **Muziek**: wat er speelt (op de tablet zelf of via Spotify in Home Assistant) met de hoes als achtergrond; "speel Frenna" vraagt op welk apparaat en start het via Music Assistant.
 - **Agenda** (eigen CalDAV-agenda via HA): volgende afspraak onder de klok, "wat staat er morgen op mijn agenda?", "zet morgen om half vier tandarts in mijn agenda".
 - **Apparaat in Home Assistant** (ESPHome-API): spraakassistent met kamer, timers, omroepen, mediaspeler en een schakelaar "Microfoon uit".
-- **Kerstlampjes** (iDeal LED via Bluetooth) als lamp in Home Assistant, met effecten "🎵 Muziek" en "🎄 Tekening". De [Kerstboom-app](https://github.com/timmmmmmmmn/kerstboom) kleurt elk lampje apart via het kerstloket (HTTP op poort 6055, alleen in het eigen netwerk).
+- **Kerstlampjes** (iDeal LED via Bluetooth) als lamp in Home Assistant, met effecten "🎵 Muziek", "🎄 Tekening" en "Patroon 1"–"Patroon 20" (ingebouwd in de controller) en een timer. De [Kerstboom-app](https://github.com/timmmmmmmmn/kerstboom) kleurt elk lampje apart via het kerstloket (HTTP op poort 6055, alleen in het eigen netwerk).
 - **Stille tijd** (23–8, weekend tot 10): geen enkel geluid, Niet storen op totale stilte, een heel donkere rode klok; timers en omroepen alleen op het scherm.
 - **Zuinig**: het wekwoord rekent niet als het stil is, de lucht tekent alleen zo vaak als nodig, de helderheid volgt de lichtsensor.
 
